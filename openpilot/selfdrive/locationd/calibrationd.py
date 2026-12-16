@@ -258,6 +258,22 @@ class Calibrator:
     pm.send('liveCalibration', self.get_msg(valid))
 
 
+def reset_calibration_on_car_change(params, CP):
+  last_carparams_data = params.get("CarParamsPrevRoute")
+  if not last_carparams_data:
+    return
+  try:
+    with car.CarParams.from_bytes(last_carparams_data) as last_CP:
+      # Unknown/incomplete identity is not evidence that the device moved cars.
+      identities_known = all((last_CP.carFingerprint, CP.carFingerprint, last_CP.brand, CP.brand))
+      changed = identities_known and last_CP.carFingerprint != CP.carFingerprint and "mock" not in (last_CP.brand, CP.brand)
+  except (capnp.KjException, ValueError):
+    cloudlog.exception("Unable to read previous route CarParams for calibration reset")
+    return
+  if changed:
+    params.remove("CalibrationParams")
+
+
 def main() -> NoReturn:
   config_realtime_process([0, 1, 2, 3], 5)
 
@@ -266,6 +282,7 @@ def main() -> NoReturn:
 
   params_reader = Params()
   CP = messaging.log_from_bytes(params_reader.get("CarParams", block=True), car.CarParams)
+  reset_calibration_on_car_change(params_reader, CP)
 
   calibrator = Calibrator(param_put=True)
   calibrator.not_car = CP.notCar
